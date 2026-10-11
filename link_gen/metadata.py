@@ -60,9 +60,12 @@ def build_metadata(
     pocket_depth_mm: float,
     tag_face: str,
     carrier_path: str | pathlib.Path,
+    trim_quiet_zone: bool = False,
+    spine_thickness_mm: float | None = None,
     profile_path: str | pathlib.Path,
     profile: CarrierProfile,
     spacer_file: str | None = None,
+    original_spacer_file: str | None = None,
 ) -> dict:
     n = tags[0].n
     module_mm = tag_size_mm / n
@@ -83,9 +86,12 @@ def build_metadata(
             "step_file": pathlib.Path(carrier_path).name,
             "profile_file": pathlib.Path(profile_path).name,
             "profile": profile.__dict__,
-            # Unmodified carrier exported as an STL: the plain link you alternate
-            # with tag links to size the band. Path is relative to this folder.
+            # Tagless link with the same spine as the tag links: the plain link
+            # you alternate with tag links. Path is relative to this folder.
             "spacer_file": spacer_file,
+            # The unmodified (shorter) carrier, when the tag links' spine differs
+            # from it; snaps in too, for sizing the band in smaller steps.
+            "original_spacer_file": original_spacer_file,
         },
         "link_geometry_mm": {
             "tag_footprint": tag_size_mm,
@@ -94,7 +100,9 @@ def build_metadata(
             "extra_length": extra_length_mm,
             "pocket_depth": pocket_depth_mm,
             "spine_length_new": profile.spine_len + extra_length_mm,
+            "spine_thickness": spine_thickness_mm if spine_thickness_mm is not None else profile.spine_thickness,
             "tag_face": tag_face,
+            "trim_quiet_zone": trim_quiet_zone,
         },
         "detection": {
             "family": family,

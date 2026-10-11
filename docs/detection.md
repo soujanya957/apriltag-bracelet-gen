@@ -7,7 +7,7 @@ The three values that matter:
 |---|---|
 | **family** | `tag36h11` |
 | **ids** | left wrist 0-7, right wrist 20-27 |
-| **pose tag size** | **12.8 mm** — the black border square, *not* the 16 mm footprint (the outer 1.6 mm ring is white quiet zone). Confirm with calipers on a print. |
+| **pose tag size** | **12.8 mm** — the black border square, *not* the 16 mm footprint (the outer 1.6 mm ring is white quiet zone). With `--trim-quiet-zone` the two are equal, so `--tag-size 16` means a 16 mm pose size. Either way `metadata.json` has the right number in `pose_tag_size_mm`. Confirm with calipers on a print. |
 
 No key or code beyond that: AprilTag families are public and built into every
 detector.
@@ -39,3 +39,21 @@ d = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_APRILTAG_36h11)   # markerL
   camera sees the tag face).
 - `verification`: written by `link_gen.verify`; per-id decode result and
   decision margin.
+
+## Live view on the ZED glasses
+
+`detection/live_zed.py` opens the ZED through `../zed_glasses/zed_camera.py`
+(plain UVC, no SDK). It detects on the left eye and draws each tag's outline,
+id, margin, pose axes and range. Tags are colored by wrist: left green,
+right orange, unexpected ids red.
+
+```bash
+.venv/bin/python detection/live_zed.py --metadata outputs/v3-bigtag20/*/metadata.json
+```
+
+Pose uses the ZED's factory calibration. The serial is auto-detected (or
+pass `--serial`), and the file is downloaded once to `~/.cache/zed_calib`.
+The left eye is rectified before detection. Without calibration the viewer
+shows outlines only, or a rough pose if you pass `--fx`. Use `--zed-dir`
+if zed_glasses isn't a sibling checkout. Press `p` to toggle the axes and
+`q` to quit.

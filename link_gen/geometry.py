@@ -94,6 +94,55 @@ def _fuse_all(solids: list[Solid]) -> Solid:
     return out
 
 
+def _spine_z(profile: CarrierProfile, tag_face: str, pocket_depth_mm: float,
+             spine_thickness_mm: float | None) -> tuple[float, float]:
+    """(z_min, z_max) of the new spine, after optional thinning from the face
+    opposite the tag so the tag face stays flush with the joint ends."""
+    z_min, z_max = profile.spine_z_min, profile.spine_z_max
+    if spine_thickness_mm is not None:
+        if not pocket_depth_mm + 1.0 <= spine_thickness_mm <= profile.spine_thickness:
+            raise ValueError(
+                f"spine_thickness_mm={spine_thickness_mm} must be between "
+                f"{pocket_depth_mm + 1.0} (pocket + 1mm floor) and the carrier's "
+                f"{profile.spine_thickness} mm."
+            )
+        if tag_face == "z_max":
+            z_min = z_max - spine_thickness_mm
+        else:
+            z_max = z_min + spine_thickness_mm
+    return z_min, z_max
+
+
+def build_plain_link(
+    carrier: Solid,
+    profile: CarrierProfile,
+    extra_length_mm: float,
+    tag_face: str = "z_max",
+    spine_thickness_mm: float | None = None,
+    pocket_depth_mm: float = 0.4,
+) -> Solid:
+    """The carrier with its spine replaced by the same stretched / thinned
+    box a tag link gets, but with no tag cut into it: a spacer that matches
+    the tag links in length and thickness. Joint ends are untouched.
+    """
+    if tag_face not in ("z_max", "z_min"):
+        raise ValueError(f"tag_face must be 'z_max' or 'z_min', got {tag_face!r}")
+    spine_z_min, spine_z_max = _spine_z(profile, tag_face, pocket_depth_mm, spine_thickness_mm)
+    new_spine_len = profile.spine_len + extra_length_mm
+
+    left_piece = carrier.intersect(_half_space(-200, profile.x_cut_left))
+    right_piece = carrier.intersect(_half_space(profile.x_cut_right, 200))
+    right_piece = right_piece.translate((extra_length_mm, 0, 0))
+
+    spine_box = Solid.makeBox(
+        new_spine_len,
+        profile.spine_width,
+        spine_z_max - spine_z_min,
+        Vector(profile.x_cut_left, profile.spine_y_min, spine_z_min),
+    )
+    return left_piece.fuse(spine_box).fuse(right_piece).clean()
+
+
 def build_tag_link(
     carrier: Solid,
     profile: CarrierProfile,
@@ -102,6 +151,7 @@ def build_tag_link(
     extra_length_mm: float,
     pocket_depth_mm: float = 0.4,
     tag_face: str = "z_max",
+    spine_thickness_mm: float | None = None,
 ) -> tuple[Solid, Solid]:
     """
     Returns (body_solid, insert_solid).
@@ -118,9 +168,11 @@ def build_tag_link(
     axes and hinge direction -- if a printed link comes out with the tag
     facing inward/downward, this is the one setting to flip. It doesn't
     change x_cut_left/x_cut_right or anything about the joint ends.
+
+    spine_thickness_mm, if given, thins the new spine to that many mm by
+    pulling in the face opposite the tag, so the tag face stays flush with
+    the joint ends. Useful when a longer spine would otherwise add bulk.
     """
-    if tag_face not in ("z_max", "z_min"):
-        raise ValueError(f"tag_face must be 'z_max' or 'z_min', got {tag_face!r}")
     new_spine_len = profile.spine_len + extra_length_mm
     if tag_size_mm > new_spine_len or tag_size_mm > profile.spine_width:
         raise ValueError(
@@ -128,19 +180,7 @@ def build_tag_link(
             f"({new_spine_len:.1f} x {profile.spine_width:.1f} mm available). "
             f"Increase extra_length_mm or shrink the tag."
         )
-
-    left_piece = carrier.intersect(_half_space(-200, profile.x_cut_left))
-    right_piece = carrier.intersect(_half_space(profile.x_cut_right, 200))
-    right_piece = right_piece.translate((extra_length_mm, 0, 0))
-
-    spine_box = Solid.makeBox(
-        new_spine_len,
-        profile.spine_width,
-        profile.spine_thickness,
-        Vector(profile.x_cut_left, profile.spine_y_min, profile.spine_z_min),
-    )
-
-    body = left_piece.fuse(spine_box).fuse(right_piece).clean()
+    body = build_plain_link(carrier, profile, extra_length_mm, tag_face, spine_thickness_mm, pocket_depth_mm)
 
     grid = tag.grid
     n = grid.shape[0]
@@ -156,23 +196,28 @@ def build_tag_link(
         pocket_z = profile.spine_z_min - 0.01
         insert_z = profile.spine_z_min
 
+    # Modules that touch only at a corner (checkerboard neighbours) would
+    # share a single vertical edge between two solids, which exports as a
+    # non-manifold edge that slicers reject. Growing each box by a hair
+    # turns those corner contacts into a tiny overlap that fuses cleanly.
+    eps = 0.01
     pocket_boxes, insert_boxes = [], []
     for row in range(n):
         for col in range(n):
             if not grid[row, col]:
                 continue
-            px = x0 + col * module
+            px = x0 + col * module - eps
             # PNG row 0 is the top of the image. Looking at the z_max face
             # from +Z, +Y is up, so rows must be flipped or the tag comes out
             # mirrored; looking at the z_min face from -Z, +Y is down, so
             # rows map straight through.
-            py = y0 + ((n - 1 - row) if tag_face == "z_max" else row) * module
+            py = y0 + ((n - 1 - row) if tag_face == "z_max" else row) * module - eps
             pocket_boxes.append(
-                Solid.makeBox(module, module, pocket_depth_mm + 0.02,
+                Solid.makeBox(module + 2 * eps, module + 2 * eps, pocket_depth_mm + 0.02,
                                Vector(px, py, pocket_z))
             )
             insert_boxes.append(
-                Solid.makeBox(module, module, pocket_depth_mm,
+                Solid.makeBox(module + 2 * eps, module + 2 * eps, pocket_depth_mm,
                                Vector(px, py, insert_z))
             )
 

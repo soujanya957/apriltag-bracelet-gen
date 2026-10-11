@@ -6,9 +6,9 @@ import os
 import pathlib
 import sys
 
-from .geometry import CarrierProfile, load_carrier_solid, build_tag_link, export_stl
+from .geometry import CarrierProfile, load_carrier_solid, build_plain_link, build_tag_link, export_stl
 from .metadata import build_metadata, write_metadata
-from .tag_source import fetch_tag_bitmap, FAMILIES, UnknownFamilyError, TagFetchError
+from .tag_source import fetch_tag_bitmap, trim_quiet_zone, FAMILIES, UnknownFamilyError, TagFetchError
 
 
 def parse_ids(spec: str) -> list[int]:
@@ -29,7 +29,8 @@ WRIST_DEFAULT_IDS = {"left": "0-7", "right": "20-27"}
 
 def generate_set(args: argparse.Namespace, carrier, profile: CarrierProfile,
                  wrist: str, ids: list[int], out_dir: pathlib.Path,
-                 spacer_path: pathlib.Path | None = None) -> int:
+                 spacer_path: pathlib.Path | None = None,
+                 original_spacer_path: pathlib.Path | None = None) -> int:
     """Generate one folder of links (one wrist). Returns number written."""
     out_dir.mkdir(parents=True, exist_ok=True)
     tag_face = args.tag_face or profile.tag_face
@@ -41,6 +42,8 @@ def generate_set(args: argparse.Namespace, carrier, profile: CarrierProfile,
         except (UnknownFamilyError, TagFetchError) as e:
             print(f"[skip id {tag_id}] {e}", file=sys.stderr)
             continue
+        if args.trim_quiet_zone:
+            tag = trim_quiet_zone(tag)
 
         try:
             body, insert = build_tag_link(
@@ -49,6 +52,7 @@ def generate_set(args: argparse.Namespace, carrier, profile: CarrierProfile,
                 extra_length_mm=args.extra_length,
                 pocket_depth_mm=args.pocket_depth,
                 tag_face=tag_face,
+                spine_thickness_mm=args.spine_thickness,
             )
         except ValueError as e:
             print(f"[skip id {tag_id}] {e}", file=sys.stderr)
@@ -80,8 +84,11 @@ def generate_set(args: argparse.Namespace, carrier, profile: CarrierProfile,
             wrist=wrist, family=args.family, tags=tags, files=files,
             tag_size_mm=args.tag_size, extra_length_mm=args.extra_length,
             pocket_depth_mm=args.pocket_depth, tag_face=tag_face,
+            trim_quiet_zone=args.trim_quiet_zone,
+            spine_thickness_mm=args.spine_thickness,
             carrier_path=args.carrier, profile_path=args.profile, profile=profile,
             spacer_file=os.path.relpath(spacer_path, out_dir) if spacer_path else None,
+            original_spacer_file=os.path.relpath(original_spacer_path, out_dir) if original_spacer_path else None,
         )
         write_metadata(out_dir, meta)
     print(f"Wrote {len(rows)} link(s) to {out_dir}/  (manifest.csv + metadata.json)\n")
@@ -94,17 +101,32 @@ def generate(args: argparse.Namespace) -> int:
     out_root = pathlib.Path(args.out_dir)
     out_root.mkdir(parents=True, exist_ok=True)
 
-    # The unmodified carrier is already loaded -- export it once as a plain
-    # spacer link so the whole band can be printed from this one folder.
-    spacer_path = out_root / f"spacer_{pathlib.Path(args.carrier).stem}.stl"
-    export_stl(carrier, spacer_path)
-    print(f"spacer  ->  {spacer_path}  (plain carrier link; print as many as the band needs)\n")
+    tag_face = args.tag_face or profile.tag_face
+    stem = pathlib.Path(args.carrier).stem
+
+    # The spacer is a tagless link with the same stretched / thinned spine as
+    # the tag links, so the whole band is one length and thickness.
+    spacer = build_plain_link(carrier, profile, args.extra_length, tag_face,
+                              args.spine_thickness, args.pocket_depth)
+    spacer_path = out_root / f"spacer_{stem}.stl"
+    export_stl(spacer, spacer_path)
+    print(f"spacer  ->  {spacer_path}  (same size as the tag links, no tag; print as many as the band needs)")
+
+    # The unmodified carrier too: it snaps in as well and is shorter, handy
+    # for sizing the band in smaller steps.
+    original_path = None
+    if args.extra_length != 0 or args.spine_thickness is not None:
+        original_path = out_root / f"spacer_{stem}_original.stl"
+        export_stl(carrier, original_path)
+        print(f"spacer  ->  {original_path}  (unmodified carrier link, shorter)")
+    print()
 
     wrists = ["left", "right"] if args.wrist == "both" else [args.wrist]
     id_specs = {"left": args.ids, "right": args.right_ids}
     for wrist in wrists:
         spec = id_specs[wrist] or WRIST_DEFAULT_IDS[wrist]
-        generate_set(args, carrier, profile, wrist, parse_ids(spec), out_root / f"{wrist}_wrist", spacer_path)
+        generate_set(args, carrier, profile, wrist, parse_ids(spec), out_root / f"{wrist}_wrist",
+                     spacer_path, original_path)
     return 0
 
 
@@ -130,8 +152,15 @@ def build_parser() -> argparse.ArgumentParser:
                         "Default: left 0-7, right 20-27.")
     g.add_argument("--right-ids", default=None, help="Tag ids for the right wrist (default 20-27)")
     g.add_argument("--tag-size", type=float, default=16.0, help="Tag footprint in mm (default 16)")
+    g.add_argument("--trim-quiet-zone", action="store_true",
+                   help="Drop the bitmap's built-in white ring so --tag-size is the black border "
+                        "square itself; the light body around the insert is the quiet zone. "
+                        "Bigger tag on the same link.")
     g.add_argument("--extra-length", type=float, default=11.0, help="mm added to the spine (default 11)")
     g.add_argument("--pocket-depth", type=float, default=0.4, help="Pocket/insert depth in mm (default 0.4)")
+    g.add_argument("--spine-thickness", type=float, default=None,
+                   help="Thin the new spine to this many mm, from the face opposite the tag "
+                        "(default: keep the carrier's spine thickness)")
     g.add_argument("--tag-face", choices=["z_max", "z_min"], default=None,
                    help="Which spine face gets the tag. Default: the profile JSON's tag_face "
                         "(z_max if unset). Flip if tags come out on the wrong side.")

@@ -88,6 +88,20 @@ def fetch_tag_bitmap(family: str, tag_id: int, cache_dir: pathlib.Path | None = 
     return TagBitmap(family=family, tag_id=tag_id, grid=grid)
 
 
+def trim_quiet_zone(tag: TagBitmap) -> TagBitmap:
+    """
+    Strip the all-white outer ring(s) from a bitmap, so the grid starts at
+    the black border. The body is printed in the light colour, so the spine
+    around the insert already acts as the quiet zone -- cutting the white
+    ring into the spine too only wastes tag area. On families whose image
+    has no white ring (tagStandard*, tagCustom*) this is a no-op.
+    """
+    g = tag.grid
+    while g.shape[0] > 2 and not (g[0].any() or g[-1].any() or g[:, 0].any() or g[:, -1].any()):
+        g = g[1:-1, 1:-1]
+    return TagBitmap(family=tag.family, tag_id=tag.tag_id, grid=g)
+
+
 def max_known_id_hint(family: str) -> str:
     """Not authoritative -- just a pointer to check, since valid-id counts
     differ per family and aren't reflected in this repo's directory listing

@@ -9,3 +9,4 @@ carriers/*.step
 carriers/*.stp
 .venv/
 .DS_Store
+detection/out/
