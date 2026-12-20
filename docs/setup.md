@@ -19,7 +19,7 @@ detector):
 uv pip install --python .venv/bin/python pupil-apriltags opencv-python-headless trimesh
 ```
 
-For the [GUI](gui.md), `./run-gui.sh` installs everything itself (it uses
+For the [GUI](gui.md), `./gui` installs everything itself (it uses
 `requirements-gui.txt`).
 
 ## Get a carrier link

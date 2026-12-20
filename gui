@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One command to start the GUI: sets up .venv on first run, then opens
-# http://localhost:8765. Extra args go to the server, e.g. ./run-gui.sh --port 9000
+# http://localhost:8765. Extra args go to the server, e.g. ./gui --port 9000
 set -euo pipefail
 cd "$(dirname "$0")"
 

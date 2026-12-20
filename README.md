@@ -15,23 +15,25 @@ to that.
 *Left: generated tag link (tag36h11 id 0), light body with the black insert
 flush in its pockets. Right: the unmodified carrier, exported as the spacer.*
 
-## Quick start
+## GUI
+
+```
+git clone https://github.com/soujanya957/apriltag-bracelet-gen.git
+cd apriltag-bracelet-gen
+./gui
+```
+
+This opens http://localhost:8765. Upload any STL, click a flat face, pick a
+tag family and ID, then download the body + insert. The first run installs
+everything into `.venv`, which takes a few minutes. See [docs/gui.md](docs/gui.md).
+
+## Quick start (CLI, bracelet links)
 
 ```
 uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r requirements.txt
 python3 -m link_gen.cli generate --carrier carriers/chainlink_v10.step \
   --profile carriers/chainlink_v10.profile.json --family tag36h11 --wrist both
 ```
-
-## GUI
-
-To tag any flat face of any STL, run:
-
-```
-./run-gui.sh
-```
-
-The first run sets up `.venv`. It then opens http://localhost:8765, where you upload an STL, click a face, pick a family and id, and export the body + insert. See [docs/gui.md](docs/gui.md).
 
 ## Docs
 
@@ -40,7 +42,7 @@ The first run sets up `.venv`. It then opens http://localhost:8765, where you up
 - [Printing](docs/printing.md) — Bambu Studio multicolor workflow
 - [Detection](docs/detection.md) — family, ids, pose size, `metadata.json`
 - [Carriers](docs/carriers.md) — calibrate a profile for a different link design
-- [GUI](docs/gui.md) — put a tag on any flat face of any STL (`./run-gui.sh`)
+- [GUI](docs/gui.md) — put a tag on any flat face of any STL (`./gui`)
 
 `examples/` has one finished link (id 0 body + insert) and its metadata, to
 try the print workflow without installing anything.
@@ -48,6 +50,7 @@ try the print workflow without installing anything.
 ## Layout
 
 ```
+gui                   one-command GUI launcher
 link_gen/
   cli.py              generate / families commands
   geometry.py         CarrierProfile + cut/stretch/pocket CAD logic

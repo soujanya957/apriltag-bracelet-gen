@@ -5,8 +5,8 @@ tag, and export a body + insert pair for the same two-colour print workflow
 as the links ([printing.md](printing.md)).
 
 ```
-./run-gui.sh                 # opens http://localhost:8765
-./run-gui.sh --port 9000     # other options: --out-dir DIR, --no-browser
+./gui                  # opens http://localhost:8765
+./gui --port 9000      # other options: --out-dir DIR, --no-browser
 ```
 
 The first run creates `.venv` (with uv if installed, otherwise Python
