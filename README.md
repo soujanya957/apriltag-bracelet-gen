@@ -23,6 +23,16 @@ python3 -m link_gen.cli generate --carrier carriers/chainlink_v10.step \
   --profile carriers/chainlink_v10.profile.json --family tag36h11 --wrist both
 ```
 
+## GUI
+
+To tag any flat face of any STL, run:
+
+```
+./run-gui.sh
+```
+
+The first run sets up `.venv`. It then opens http://localhost:8765, where you upload an STL, click a face, pick a family and id, and export the body + insert. See [docs/gui.md](docs/gui.md).
+
 ## Docs
 
 - [Setup](docs/setup.md) — install, get a carrier link
@@ -30,6 +40,7 @@ python3 -m link_gen.cli generate --carrier carriers/chainlink_v10.step \
 - [Printing](docs/printing.md) — Bambu Studio multicolor workflow
 - [Detection](docs/detection.md) — family, ids, pose size, `metadata.json`
 - [Carriers](docs/carriers.md) — calibrate a profile for a different link design
+- [GUI](docs/gui.md) — put a tag on any flat face of any STL (`./run-gui.sh`)
 
 `examples/` has one finished link (id 0 body + insert) and its metadata, to
 try the print workflow without installing anything.
@@ -44,6 +55,8 @@ link_gen/
   metadata.py         writes metadata.json per generated set
   verify.py           decodes generated inserts with a real detector
   profile_finder.py   scans a new carrier STEP to calibrate a profile
+  surface_tag.py      tag any flat face of any STL (mesh booleans)
+  gui.py, gui_static/ local web GUI on top of surface_tag
 carriers/
   *.profile.json      calibration per carrier (committed)
   *.step              your carrier files (gitignored)

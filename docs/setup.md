@@ -19,6 +19,9 @@ detector):
 uv pip install --python .venv/bin/python pupil-apriltags opencv-python-headless trimesh
 ```
 
+For the [GUI](gui.md), `./run-gui.sh` installs everything itself (it uses
+`requirements-gui.txt`).
+
 ## Get a carrier link
 
 This repo does **not** bundle a carrier STEP file: bracelet/chain-link models

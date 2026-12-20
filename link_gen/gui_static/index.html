@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AprilTag Tagger</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: #000; background: #fff; }
+  .wrap { max-width: 860px; margin: 40px auto; padding: 0 20px; }
+  h1 { font-size: 18px; margin: 0 0 20px; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; align-items: start; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+  #viewBox { position: relative; aspect-ratio: 1; border: 1px solid #000; }
+  #view { position: absolute; inset: 0; }
+  #empty { position: absolute; inset: 0; display: grid; place-items: center; cursor: pointer; }
+  #empty.over { background: #f6f6f6; }
+  #tip { font-size: 12px; margin-top: 6px; min-height: 18px; }
+  label { display: block; font-size: 12px; margin: 14px 0 4px; }
+  .row { display: flex; gap: 6px; }
+  .row > :first-child { flex: 1; min-width: 0; }
+  input[type=number], select { width: 100%; padding: 7px 8px; border: 1px solid #000; border-radius: 0; font: inherit; background: #fff; color: #000; }
+  input[type=range], input[type=checkbox] { accent-color: #000; }
+  input[type=range] { width: 100%; margin: 8px 0 0; }
+  button { font: inherit; border: 1px solid #000; background: #fff; color: #000; border-radius: 0; padding: 7px 10px; cursor: pointer; white-space: nowrap; }
+  button:hover { background: #000; color: #fff; }
+  button.primary { background: #000; color: #fff; width: 100%; padding: 10px; margin-top: 20px; }
+  button.primary:hover { background: #fff; color: #000; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  :focus-visible { outline: 2px solid #000; outline-offset: 2px; }
+  .check { display: flex; gap: 6px; align-items: center; font-size: 13px; margin-top: 12px; cursor: pointer; }
+  .small { font-size: 12px; margin: 4px 0 0; }
+  .bad { color: #c00; }
+  details { margin-top: 14px; font-size: 13px; }
+  summary { cursor: pointer; }
+  .row.pair > * { flex: 1; }
+  #result { margin-top: 14px; font-size: 13px; }
+  #result a { color: #000; margin-right: 10px; }
+  #result .dl { display: block; text-align: center; border: 1px solid #000; padding: 8px; margin: 8px 0; text-decoration: none; }
+  #result .dl:hover { background: #000; color: #fff; }
+  [hidden] { display: none !important; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div class="wrap">
+  <h1>AprilTag Tagger</h1>
+  <div class="grid">
+    <div>
+      <div id="viewBox">
+        <div id="view"></div>
+        <div id="empty" tabindex="0" role="button">Drop an STL here or click to choose</div>
+      </div>
+      <div id="tip"></div>
+      <input id="file" type="file" accept=".stl" hidden>
+    </div>
+
+    <div>
+      <button id="open" style="width:100%">Upload STL</button>
+      <p id="modelInfo" class="small"></p>
+
+      <div id="controls" hidden>
+        <div class="row">
+          <div><label for="family">Family</label><select id="family"></select></div>
+          <div style="flex:0 0 90px"><label for="tagId" id="idLabel">ID</label><input id="tagId" type="number" min="0" value="0"></div>
+        </div>
+
+        <label for="size">Size (mm)</label>
+        <div class="row">
+          <input id="size" type="number" min="1" step="0.5" value="20">
+          <button id="maxBtn">Max fit</button>
+        </div>
+        <p id="fitInfo" class="small"></p>
+
+        <label for="rot">Rotation <span id="rotVal">0°</span></label>
+        <div class="row">
+          <input id="rot" type="range" min="-180" max="180" step="1" value="0">
+          <button id="rotR" title="Rotate 90° (R)">↻ 90°</button>
+        </div>
+
+        <div class="row pair">
+          <div><label for="margin">Min border (mm)</label><input id="margin" type="number" min="0" step="0.5" value="1"></div>
+          <div><label for="depth">Insert depth (mm)</label><input id="depth" type="number" min="0.1" step="0.05" value="0.4"></div>
+        </div>
+
+        <details>
+          <summary>Advanced</summary>
+          <label class="check"><input id="trim" type="checkbox" checked> Size is the black border</label>
+        </details>
+
+        <button id="gen" class="primary">Generate</button>
+        <div id="result"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
+
+const $ = (id) => document.getElementById(id);
+const S = { meshId: null, regions: [], faceRegion: null, regionFaces: new Map(),
+            hover: -1, sel: -1, center: null, grid: null, fit: null, families: [], resultObjs: [] };
+const tip = (t, bad = false) => { $("tip").textContent = t; $("tip").className = bad ? "bad" : ""; };
+
+// ---------- scene ----------
+const view = $("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.setClearColor(0xffffff);
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 10000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a90, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+camera.add(sun); sun.position.set(0.5, 1, 0.3); scene.add(camera);
+
+let model = null, colorAttr = null;
+const overlay = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide }));
+overlay.matrixAutoUpdate = false; overlay.visible = false; overlay.renderOrder = 2; scene.add(overlay);
+const outline = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
+  [[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]].map(([x, y]) => new THREE.Vector3(x, y, 0))),
+  new THREE.LineBasicMaterial({ color: 0x000000, depthTest: false }));
+outline.matrixAutoUpdate = false; outline.visible = false; outline.renderOrder = 3; scene.add(outline);
+const canvas = document.createElement("canvas");
+const tex = new THREE.CanvasTexture(canvas);
+tex.magFilter = THREE.NearestFilter; tex.colorSpace = THREE.SRGBColorSpace;
+overlay.material.map = tex;
+
+function resize() {
+  const { clientWidth: w, clientHeight: h } = view;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+(function loop() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+
+// ---------- helpers ----------
+async function api(path, body, raw = false, headers = {}) {
+  const r = await fetch(path, { method: "POST", body: raw ? body : JSON.stringify(body),
+    headers: raw ? headers : { "Content-Type": "application/json" } });
+  const j = await r.json();
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  return j;
+}
+const b64 = (s, T) => { const bin = atob(s); const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new T(u.buffer); };
+const v3 = (a) => new THREE.Vector3(...a);
+const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
+const C = { base: [0.86, 0.86, 0.86], flatless: [0.70, 0.70, 0.70], hover: [0.62, 0.62, 0.62], sel: [0.45, 0.45, 0.45] };
+
+// ---------- load model ----------
+async function loadFile(file) {
+  if (!file) return;
+  tip(`Loading ${file.name}…`);
+  try {
+    const j = await api("/api/upload", await file.arrayBuffer(), true, { "X-Filename": file.name });
+    clearResult();
+    S.meshId = j.mesh_id; S.regions = []; j.regions.forEach((r) => (S.regions[r.id] = r));
+    S.faceRegion = b64(j.face_region, Int32Array); S.regionFaces = new Map();
+    S.faceRegion.forEach((r, f) => { if (r >= 0) { if (!S.regionFaces.has(r)) S.regionFaces.set(r, []); S.regionFaces.get(r).push(f); } });
+    S.hover = S.sel = -1; S.center = null;
+    const pos = b64(j.positions, Float32Array);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("color", colorAttr = new THREE.BufferAttribute(new Float32Array(pos.length), 3));
+    g.computeVertexNormals();
+    if (model) { scene.remove(model); model.geometry.dispose(); }
+    model = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.75, metalness: 0 }));
+    scene.add(model);
+    for (let f = 0; f < S.faceRegion.length; f++) paintFace(f, S.faceRegion[f] >= 0 ? C.base : C.flatless);
+    colorAttr.needsUpdate = true;
+    const [mn, mx] = j.bounds;
+    $("modelInfo").textContent = `${j.name} · ${mx.map((x, i) => (x - mn[i]).toFixed(1)).join(" × ")} mm`;
+    frame(mn, mx);
+    overlay.visible = outline.visible = false;
+    $("empty").hidden = true; $("controls").hidden = true; $("open").textContent = "Change STL";
+    tip("Click a flat face to place the tag");
+  } catch (e) { tip(e.message, true); }
+}
+function frame(mn, mx) {
+  const c = v3(mn).add(v3(mx)).multiplyScalar(0.5), r = v3(mx).sub(v3(mn)).length() * 0.5 || 10;
+  controls.target.copy(c);
+  camera.position.copy(c).add(new THREE.Vector3(0.9, -1.4, 1.6).normalize().multiplyScalar(r * 3));
+  camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
+}
+function paintFace(f, c) { for (let k = 0; k < 3; k++) colorAttr.setXYZ(3 * f + k, ...c); }
+function paintRegion(r, c) { if (r < 0) return; for (const f of S.regionFaces.get(r) || []) paintFace(f, c); colorAttr.needsUpdate = true; }
+const regionColor = (r) => (r === S.sel ? C.sel : r === S.hover ? C.hover : C.base);
+
+// ---------- picking ----------
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function pick(ev) {
+  if (!model || !model.visible) return null;
+  const rect = renderer.domElement.getBoundingClientRect();
+  ndc.set(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObject(model)[0];
+  return hit ? { region: S.faceRegion[hit.faceIndex], point: hit.point } : null;
+}
+renderer.domElement.addEventListener("pointermove", (ev) => {
+  if (!model || ev.buttons) return;
+  const h = pick(ev), r = h ? h.region : -1;
+  if (r !== S.hover) { const old = S.hover; S.hover = r; paintRegion(old, regionColor(old)); paintRegion(r, regionColor(r)); }
+  renderer.domElement.style.cursor = r >= 0 ? "pointer" : "";
+});
+let down = null;
+renderer.domElement.addEventListener("pointerdown", (ev) => (down = [ev.clientX, ev.clientY]));
+renderer.domElement.addEventListener("pointerup", (ev) => {
+  if (!down || Math.hypot(ev.clientX - down[0], ev.clientY - down[1]) > 4 || ev.button !== 0) return;
+  const h = pick(ev);
+  if (!h || h.region < 0) return;
+  if (h.region === S.sel) { S.center = h.point.toArray(); refit(false); }
+  else selectRegion(h.region);
+});
+
+async function selectRegion(r) {
+  const old = S.sel; S.sel = r; paintRegion(old, regionColor(old)); paintRegion(r, regionColor(r));
+  S.center = S.regions[r].anchor.slice();
+  $("controls").hidden = false;
+  tip("Click the face again to move the tag");
+  await refit(true);
+}
+
+// ---------- tag + overlay ----------
+function frameOf(reg) {
+  const t = (+$("rot").value * Math.PI) / 180, n = v3(reg.normal);
+  const u = v3(reg.u).multiplyScalar(Math.cos(t)).add(v3(reg.v).multiplyScalar(Math.sin(t)));
+  return { u, v: new THREE.Vector3().crossVectors(n, u), n };
+}
+function drawOverlay() {
+  if (S.sel < 0 || !S.grid || !S.center) { overlay.visible = outline.visible = false; return; }
+  const { u, v, n } = frameOf(S.regions[S.sel]), size = +$("size").value, margin = +$("margin").value;
+  const cells = S.grid.length, px = 24;
+  canvas.width = canvas.height = cells * px;
+  const ctx = canvas.getContext("2d");
+  S.grid.forEach((row, r) => row.forEach((b, c) => { ctx.fillStyle = b ? "#111" : "#fff"; ctx.fillRect(c * px, r * px, px, px); }));
+  tex.needsUpdate = true;
+  const m = new THREE.Matrix4().makeBasis(u, v, n).setPosition(v3(S.center).add(n.clone().multiplyScalar(0.02)));
+  overlay.matrix.copy(m).multiply(new THREE.Matrix4().makeScale(size, size, 1));
+  const s2 = size + 2 * margin;
+  outline.matrix.copy(m).multiply(new THREE.Matrix4().makeScale(s2, s2, 1));
+  outline.material.color.set(S.fit && S.fit.fits === false ? 0xcc0000 : 0x000000);
+  overlay.visible = outline.visible = !S.resultObjs.length;
+}
+async function loadTag() {
+  const fam = $("family").value, info = S.families.find((f) => f.name === fam);
+  $("idLabel").textContent = info && info.count ? `ID (0–${info.count - 1})` : "ID";
+  try { S.grid = (await api("/api/tag", { family: fam, tag_id: +$("tagId").value, trim: $("trim").checked })).grid; if (S.sel >= 0) tip("Click the face again to move the tag"); }
+  catch (e) { S.grid = null; tip(e.message, true); }
+  drawOverlay();
+}
+async function refit(autosize) {
+  if (S.sel < 0) return;
+  try {
+    const j = await api("/api/fit", { mesh_id: S.meshId, region: S.sel, center: S.center,
+      rotation: +$("rot").value, margin: +$("margin").value, size: +$("size").value });
+    S.center = j.center; S.fit = j;
+    if (autosize && j.max_size > 0) { $("size").value = Math.floor(j.max_size * 2) / 2 || +j.max_size.toFixed(2); return refit(false); }
+    const fi = $("fitInfo");
+    fi.className = "small" + (j.fits ? "" : " bad");
+    fi.textContent = j.max_size <= 0 ? "Tag centre is off the face" : j.fits ? `Fits · max ${j.max_size.toFixed(1)} mm` : `Too big · max ${j.max_size.toFixed(1)} mm`;
+  } catch (e) { tip(e.message, true); }
+  drawOverlay();
+}
+const refitSoon = debounce(() => refit(false), 120);
+
+$("family").addEventListener("change", loadTag);
+$("tagId").addEventListener("input", debounce(loadTag, 250));
+$("trim").addEventListener("change", () => loadTag().then(() => refit(false)));
+["size", "margin"].forEach((id) => $(id).addEventListener("input", () => { drawOverlay(); refitSoon(); }));
+$("rot").addEventListener("input", () => { $("rotVal").textContent = `${$("rot").value}°`; drawOverlay(); refitSoon(); });
+const rotBy = (d) => { let r = +$("rot").value + d; r = ((r + 180) % 360 + 360) % 360 - 180; $("rot").value = r; $("rot").dispatchEvent(new Event("input")); };
+$("rotR").onclick = () => rotBy(90);
+addEventListener("keydown", (e) => { if (e.key.toLowerCase() === "r" && !/INPUT|SELECT/.test(document.activeElement.tagName)) rotBy(90); });
+$("maxBtn").onclick = () => refit(true);
+
+// ---------- generate ----------
+function clearResult() {
+  S.resultObjs.forEach((o) => scene.remove(o)); S.resultObjs = [];
+  if (model) model.visible = true;
+  $("result").innerHTML = "";
+}
+$("gen").onclick = async () => {
+  const btn = $("gen"); btn.disabled = true; btn.textContent = "Generating…"; clearResult(); drawOverlay();
+  try {
+    const j = await api("/api/generate", { mesh_id: S.meshId, region: S.sel, center: S.center,
+      family: $("family").value, tag_id: +$("tagId").value, trim: $("trim").checked, size: +$("size").value,
+      rotation: +$("rot").value, pocket_depth: +$("depth").value, margin: +$("margin").value });
+    const f = j.files;
+    $("result").innerHTML =
+      (j.ok ? `<div>✓ Reads as ${$("family").value} #${j.decoded[0]}</div>` : `<div class="bad">✗ Tag doesn't read back</div>`)
+      + j.warnings.filter((w) => !w.startsWith("verification")).map((w) => `<div class="bad small">${w}</div>`).join("")
+      + `<a class="dl" href="${f.zip}">Download .zip</a>`
+      + `<a href="${f.body}">body.stl</a><a href="${f.insert}">insert.stl</a><a href="${f.metadata}">metadata</a>`
+      + `<label class="check"><input id="showRes" type="checkbox"> Preview result</label>`;
+    $("showRes").onchange = (e) => showResult(e.target.checked, f);
+  } catch (e) { $("result").innerHTML = `<div class="bad">${e.message}</div>`; }
+  btn.disabled = false; btn.textContent = "Generate";
+};
+async function showResult(on, f) {
+  S.resultObjs.forEach((o) => scene.remove(o)); S.resultObjs = [];
+  model.visible = !on;
+  if (on) {
+    const L = new STLLoader();
+    const [b, i] = await Promise.all([f.body, f.insert].map((u) => L.loadAsync(u)));
+    for (const [g, c] of [[b, 0xeeeeee], [i, 0x111111]]) {
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, flatShading: true }));
+      scene.add(m); S.resultObjs.push(m);
+    }
+  }
+  drawOverlay();
+}
+
+// ---------- file input ----------
+const pickFile = () => $("file").click();
+$("open").onclick = pickFile;
+$("empty").onclick = pickFile;
+$("empty").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") pickFile(); };
+$("file").onchange = (e) => { loadFile(e.target.files[0]); e.target.value = ""; };
+const box = $("viewBox");
+box.addEventListener("dragover", (e) => { e.preventDefault(); $("empty").classList.add("over"); });
+box.addEventListener("dragleave", () => $("empty").classList.remove("over"));
+box.addEventListener("drop", (e) => { e.preventDefault(); $("empty").classList.remove("over"); loadFile(e.dataTransfer.files[0]); });
+
+// ---------- init ----------
+(async () => {
+  S.families = (await (await fetch("/api/families")).json()).families;
+  $("family").innerHTML = S.families.map((f) => `<option ${f.name === "tag36h11" ? "selected" : ""}>${f.name}</option>`).join("");
+  loadTag();
+})();
+</script>
+</body>
+</html>

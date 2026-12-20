@@ -1,0 +1,6 @@
+-r requirements.txt
+trimesh
+manifold3d
+scipy
+opencv-python-headless
+pupil-apriltags

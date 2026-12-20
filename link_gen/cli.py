@@ -170,6 +170,12 @@ def build_parser() -> argparse.ArgumentParser:
     f = sub.add_parser("families", help="List supported AprilTag families")
     f.set_defaults(func=list_families)
 
+    u = sub.add_parser("gui", help="Web GUI: tag any flat face of any STL")
+    u.add_argument("--port", type=int, default=8765)
+    u.add_argument("--out-dir", default="outputs/surface", help="Where exports are saved (default outputs/surface)")
+    u.add_argument("--no-browser", action="store_true", help="Don't open a browser tab")
+    u.set_defaults(func=lambda a: __import__("link_gen.gui", fromlist=["serve"]).serve(a.port, a.out_dir, not a.no_browser))
+
     return p
 
 
